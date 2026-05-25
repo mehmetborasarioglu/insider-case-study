@@ -1,0 +1,662 @@
+openapi: 3.1.0
+info:
+  title: Insider League Simulator API
+  version: 1.0.0
+  summary: Premier League style season simulator with pluggable predictors.
+  description: |
+    HTTP API for the Insider football league simulator. Simulates a
+    double round robin season, tracks standings, and serves per week
+    championship probability snapshots that reproduce the case study
+    figures.
+
+    ## Conventions
+
+    * All responses are JSON unless noted.
+    * Errors follow a single shape:
+      `{ "error": "<human message>", "code": "<token>", "field": "<input name>" }`.
+      `code` is a stable machine readable token; `field` is set when the
+      failure is tied to a specific request input.
+    * 4xx means the caller messed up (bad input, conflict). 5xx is on us.
+    * Path params are positive `int64`.
+    * Every response carries an `X Request Id` header that ties browser
+      traffic to server logs.
+
+    ## Authentication
+
+    None. The deployed instance runs with `--allow-unauthenticated`.
+    Mutating endpoints are open to anyone with the URL, which is fine
+    for a public demo and documented as such in the README. Wrap with
+    IAP or an API key before adapting this for anything real.
+
+    ## Versioning
+
+    There's only one version (`1.0.0`). Breaking changes would bump the
+    major and live under a `/v2/...` prefix.
+
+  contact:
+    name: Mehmet Bora Sarioglu
+    email: mehmetborasarioglu@gmail.com
+  license:
+    name: For evaluation purposes
+    identifier: MIT
+
+externalDocs:
+  description: Source, Postman collection, and architecture notes
+  url: https://github.com/mehmetborasarioglu/insider-case-study
+
+servers:
+  - url: /
+    description: Current host (Swagger UI resolves this against the page origin)
+  - url: http://localhost:8080
+    description: Local dev (docker compose Postgres on :5433)
+
+tags:
+  - name: Health
+    description: Liveness probe used by Cloud Run and quick smoke tests.
+  - name: Teams
+    description: The team roster.
+  - name: Seasons
+    description: Season lifecycle. Create, play, edit, reset.
+  - name: Forecast
+    description: Championship probabilities (live or stored snapshot).
+  - name: Snapshot
+    description: All in one envelope the SPA uses to render in a single fetch.
+
+# No security required. The empty array on each operation overrides the
+# global default. We still publish the securitySchemes block so future
+# auth can be slotted in without restructuring.
+security: []
+
+components:
+  securitySchemes:
+    apiKey:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: |
+        Currently unused. Documented here so future auth work is a
+        one line drop in: add `security: [{ apiKey: [] }]` to the
+        operations that need it.
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          description: Human readable explanation. Internal errors are masked.
+        code:
+          type: string
+          description: |
+            Stable machine readable token. Clients may switch on it.
+          enum:
+            - invalid_input
+            - not_found
+            - season_complete
+            - match_already_played
+            - match_not_played
+            - internal
+        field:
+          type: string
+          description: |
+            Name of the offending request input when the failure is tied
+            to a specific field. Omitted when not applicable.
+      examples:
+        - { error: "must be positive", code: "invalid_input", field: "id" }
+        - { error: "match 7: match already played", code: "match_already_played" }
+        - { error: "season 99: not found", code: "not_found" }
+
+    Team:
+      type: object
+      required: [id, name, strength]
+      properties:
+        id:       { type: integer, format: int64, minimum: 1, example: 1 }
+        name:     { type: string,  minLength: 1, example: "Chelsea" }
+        strength: { type: integer, minimum: 1, maximum: 100, example: 85 }
+
+    Season:
+      type: object
+      required: [id, name, num_teams, total_weeks, current_week]
+      properties:
+        id:         { type: integer, format: int64, minimum: 1, example: 1 }
+        name:       { type: string,  example: "Season 2026/27" }
+        num_teams:  { type: integer, minimum: 2, example: 4 }
+        created_at: { type: string,  format: date-time }
+        total_weeks:
+          type: integer
+          description: Derived as `2 * (num_teams - 1)`.
+          example: 6
+        current_week:
+          type: integer
+          description: |
+            1 indexed. The next week to be played, or `total_weeks + 1`
+            when the season is complete.
+          example: 3
+
+    Match:
+      type: object
+      required: [id, week, home_id, away_id, played]
+      properties:
+        id:       { type: integer, format: int64, minimum: 1, example: 7 }
+        week:     { type: integer, minimum: 1, example: 4 }
+        home_id:  { type: integer, format: int64, example: 1 }
+        away_id:  { type: integer, format: int64, example: 2 }
+        played:   { type: boolean, example: true }
+        home_goals:
+          type: [integer, "null"]
+          minimum: 0
+          example: 2
+          description: Null until the match has been played.
+        away_goals:
+          type: [integer, "null"]
+          minimum: 0
+          example: 1
+        played_at:
+          type: [string, "null"]
+          format: date-time
+          example: "2026-05-25T14:00:00Z"
+
+    TableRow:
+      type: object
+      required: [team_id, team_name, played, wins, draws, losses, goals_for, goals_against, goal_diff, points]
+      properties:
+        team_id:       { type: integer, format: int64 }
+        team_name:     { type: string }
+        played:        { type: integer, minimum: 0 }
+        wins:          { type: integer, minimum: 0 }
+        draws:         { type: integer, minimum: 0 }
+        losses:        { type: integer, minimum: 0 }
+        goals_for:     { type: integer, minimum: 0 }
+        goals_against: { type: integer, minimum: 0 }
+        goal_diff:     { type: integer }
+        points:        { type: integer, minimum: 0 }
+
+    ForecastEntry:
+      type: object
+      required: [team_id, team_name, probability]
+      properties:
+        team_id:     { type: integer, format: int64 }
+        team_name:   { type: string }
+        probability:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 1
+          example: 0.706
+
+    Forecast:
+      type: object
+      required: [entries]
+      properties:
+        week:
+          type: [integer, "null"]
+          description: Snapshot week. Null for a live forecast.
+        entries:
+          type: array
+          items: { $ref: '#/components/schemas/ForecastEntry' }
+
+    Snapshot:
+      type: object
+      description: All panel data the SPA needs in one round trip.
+      required: [season, week, table, matches, forecast]
+      properties:
+        season: { $ref: '#/components/schemas/Season' }
+        week:
+          type: integer
+          description: The week that `matches` and `forecast` describe.
+        table:
+          type: array
+          items: { $ref: '#/components/schemas/TableRow' }
+        matches:
+          type: array
+          items: { $ref: '#/components/schemas/Match' }
+        forecast: { $ref: '#/components/schemas/Forecast' }
+
+    EditMatchRequest:
+      type: object
+      required: [home_goals, away_goals]
+      properties:
+        home_goals: { type: integer, minimum: 0, maximum: 99, example: 2 }
+        away_goals: { type: integer, minimum: 0, maximum: 99, example: 1 }
+
+    PlayWeekResponse:
+      type: object
+      required: [week, matches]
+      properties:
+        week: { type: integer, minimum: 1, example: 3 }
+        matches:
+          type: array
+          items: { $ref: '#/components/schemas/Match' }
+
+    PlayAllResponse:
+      type: object
+      required: [matches]
+      properties:
+        matches:
+          type: array
+          items: { $ref: '#/components/schemas/Match' }
+
+  parameters:
+    SeasonID:
+      in: path
+      name: id
+      required: true
+      schema: { type: integer, format: int64, minimum: 1 }
+      example: 1
+    MatchID:
+      in: path
+      name: matchId
+      required: true
+      schema: { type: integer, format: int64, minimum: 1 }
+      example: 7
+    WeekQuery:
+      in: query
+      name: week
+      required: false
+      schema: { type: integer, minimum: 0 }
+      description: |
+        Filter or snapshot week. Week 0 means "pre season" (no matches
+        played). Weeks 1 through total_weeks are the play weeks.
+
+  headers:
+    XRequestId:
+      description: Echoed request ID for log correlation.
+      schema: { type: string, example: "c8b9a3f4e1d2" }
+
+  responses:
+    BadRequest:
+      description: |
+        Invalid input. Body too large, malformed JSON, bad path/query
+        param, or business rule violation. `field` is set when the
+        failure is tied to a specific input.
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          examples:
+            badPathID:
+              summary: Path id is not a positive integer
+              value: { error: "must be positive", code: "invalid_input", field: "id" }
+            badQueryWeek:
+              summary: ?week=foo is not numeric
+              value: { error: "must be an integer", code: "invalid_input", field: "week" }
+            negativeGoals:
+              summary: Score is negative
+              value: { error: "must not be negative", code: "invalid_input", field: "home_goals" }
+            unknownField:
+              summary: Body contains a field the server doesn't recognise
+              value: { error: "unknown field", code: "invalid_input", field: "team_id" }
+            oddTeamCount:
+              summary: CreateSeason called with an odd team count
+              value: { error: "must be even and at least 2, got 3", code: "invalid_input", field: "team_ids" }
+            bodyTooLarge:
+              summary: Request body exceeded 1 MiB
+              value: { error: "request body too large (max 1048576 bytes)", code: "invalid_input" }
+    NotFound:
+      description: Resource does not exist (season, match, or snapshot week).
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: "season 99: not found", code: "not_found" }
+    SeasonComplete:
+      description: Every match in the season has already been played.
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: "season already complete", code: "season_complete" }
+    MatchNotPlayed:
+      description: Match has not been played yet, so it can't be edited.
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: "match 7: match not yet played", code: "match_not_played" }
+    MethodNotAllowed:
+      description: |
+        Path is valid but the method isn't allowed. The Go 1.22 ServeMux
+        produces this automatically when an HTTP method doesn't match.
+      headers:
+        Allow:
+          schema: { type: string, example: "GET, OPTIONS" }
+        X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+    InternalError:
+      description: Unexpected failure (DB error, predictor panic). Always logged with the request ID.
+      headers:
+        X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: "internal error", code: "internal" }
+
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Liveness check
+      operationId: getHealth
+      description: |
+        Used by Cloud Run startup probes and as a quick "is the binary
+        alive" smoke test. Renamed from `/healthz` because GFE on
+        Cloud Run intercepts that path before requests reach the
+        container.
+      responses:
+        '200':
+          description: ok
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok: { type: boolean, example: true }
+              example: { ok: true }
+        '405': { $ref: '#/components/responses/MethodNotAllowed' }
+
+  /api/v1/teams:
+    get:
+      tags: [Teams]
+      summary: List all teams
+      operationId: listTeams
+      responses:
+        '200':
+          description: ok
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Team' }
+              example:
+                - { id: 1, name: "Chelsea",         strength: 85 }
+                - { id: 2, name: "Arsenal",         strength: 80 }
+                - { id: 3, name: "Manchester City", strength: 90 }
+                - { id: 4, name: "Liverpool",       strength: 88 }
+        '405': { $ref: '#/components/responses/MethodNotAllowed' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/seasons:
+    get:
+      tags: [Seasons]
+      summary: List every season
+      operationId: listSeasons
+      description: |
+        Returns every season newest first. Use this to populate a
+        season picker in the UI. `current_week` is intentionally
+        omitted on the list view to keep it a single query. Fetch
+        `/api/v1/seasons/{id}` for live status.
+      responses:
+        '200':
+          description: ok
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Season' }
+              example:
+                - { id: 2, name: "Season 2026/27", num_teams: 4, created_at: "2026-05-25T12:00:00Z", total_weeks: 6, current_week: 0 }
+                - { id: 1, name: "Demo",           num_teams: 4, created_at: "2026-05-24T16:00:00Z", total_weeks: 6, current_week: 0 }
+        '405': { $ref: '#/components/responses/MethodNotAllowed' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    # POST /api/v1/seasons is intentionally NOT exposed. The demo
+    # service seeds a single Mini Premier League at startup; clients
+    # don't create seasons.
+
+  /api/v1/seasons/{id}:
+    get:
+      tags: [Seasons]
+      summary: Season metadata
+      operationId: getSeason
+      parameters: [ { $ref: '#/components/parameters/SeasonID' } ]
+      responses:
+        '200':
+          description: ok
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Season' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/seasons/{id}/table:
+    get:
+      tags: [Seasons]
+      summary: Current standings
+      operationId: getTable
+      parameters: [ { $ref: '#/components/parameters/SeasonID' } ]
+      responses:
+        '200':
+          description: ok
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/TableRow' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/seasons/{id}/matches:
+    get:
+      tags: [Seasons]
+      summary: List matches (optionally for one week)
+      operationId: listMatches
+      parameters:
+        - $ref: '#/components/parameters/SeasonID'
+        - $ref: '#/components/parameters/WeekQuery'
+      responses:
+        '200':
+          description: ok
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Match' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/seasons/{id}/play-week:
+    post:
+      tags: [Seasons]
+      summary: Play the next unfinished week
+      operationId: playWeek
+      description: |
+        Plays every unplayed fixture in the next week via the configured
+        `MatchPredictor`, records the results, and writes a per week
+        championship forecast snapshot.
+      parameters: [ { $ref: '#/components/parameters/SeasonID' } ]
+      responses:
+        '200':
+          description: Week played.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlayWeekResponse' }
+              example:
+                week: 1
+                matches:
+                  - { id: 1, week: 1, home_id: 1, away_id: 2, played: true, home_goals: 2, away_goals: 0 }
+                  - { id: 2, week: 1, home_id: 3, away_id: 4, played: true, home_goals: 1, away_goals: 1 }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '405': { $ref: '#/components/responses/MethodNotAllowed' }
+        '409': { $ref: '#/components/responses/SeasonComplete' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/seasons/{id}/play-all:
+    post:
+      tags: [Seasons]
+      summary: Play every remaining week
+      operationId: playAll
+      parameters: [ { $ref: '#/components/parameters/SeasonID' } ]
+      responses:
+        '200':
+          description: All weeks played (or already complete).
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlayAllResponse' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '405': { $ref: '#/components/responses/MethodNotAllowed' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/seasons/{id}/reset:
+    post:
+      tags: [Seasons]
+      summary: Clear all results and snapshots (fixtures retained)
+      operationId: resetSeason
+      parameters: [ { $ref: '#/components/parameters/SeasonID' } ]
+      responses:
+        '204':
+          description: Reset complete.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '405': { $ref: '#/components/responses/MethodNotAllowed' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/seasons/{id}/matches/{matchId}:
+    put:
+      tags: [Seasons]
+      summary: Overwrite a played match's score
+      operationId: editMatch
+      description: |
+        Edits a previously played match. Triggers a re snapshot of the
+        championship forecast for the edited week and every later week
+        that was already played, so the snapshot timeline stays
+        consistent with the new history.
+      parameters:
+        - $ref: '#/components/parameters/SeasonID'
+        - $ref: '#/components/parameters/MatchID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EditMatchRequest' }
+            examples:
+              flipResult:
+                summary: Flip a 0 to 0 draw into a 3 to 2 home win
+                value: { home_goals: 3, away_goals: 2 }
+              correctTypo:
+                summary: Correct a typo (2 to 1 becomes 1 to 2)
+                value: { home_goals: 1, away_goals: 2 }
+      responses:
+        '204':
+          description: Edited. Snapshots refreshed.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '405': { $ref: '#/components/responses/MethodNotAllowed' }
+        '409': { $ref: '#/components/responses/MatchNotPlayed' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/seasons/{id}/forecast:
+    get:
+      tags: [Forecast]
+      summary: Live forecast or stored snapshot
+      operationId: getForecast
+      description: |
+        Omit `week` for the live forecast computed against current
+        state. Pass `week=N` to fetch the stored snapshot recorded at
+        the end of week N. Snapshot lookups carry a short
+        `Cache-Control` so browsers and CDNs can reuse them across
+        navigation; live forecasts return `no-store`.
+      parameters:
+        - $ref: '#/components/parameters/SeasonID'
+        - $ref: '#/components/parameters/WeekQuery'
+      responses:
+        '200':
+          description: ok
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            Cache-Control:
+              description: |
+                `public, max-age=60` when `week` was set (snapshot),
+                `no-store` otherwise.
+              schema: { type: string, example: "public, max-age=60" }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Forecast' }
+              examples:
+                week4Snapshot:
+                  summary: Week 4 snapshot (matches Figure 1.x in the brief)
+                  value:
+                    week: 4
+                    entries:
+                      - { team_id: 3, team_name: "Manchester City", probability: 0.706 }
+                      - { team_id: 1, team_name: "Chelsea",         probability: 0.147 }
+                      - { team_id: 4, team_name: "Liverpool",       probability: 0.145 }
+                      - { team_id: 2, team_name: "Arsenal",         probability: 0.002 }
+                week5Snapshot:
+                  summary: Week 5 snapshot (matches Figure 2.x in the brief)
+                  value:
+                    week: 5
+                    entries:
+                      - { team_id: 3, team_name: "Manchester City", probability: 1.0 }
+                      - { team_id: 1, team_name: "Chelsea",         probability: 0.0 }
+                      - { team_id: 2, team_name: "Arsenal",         probability: 0.0 }
+                      - { team_id: 4, team_name: "Liverpool",       probability: 0.0 }
+                live:
+                  summary: Live forecast (no week)
+                  value:
+                    entries:
+                      - { team_id: 3, team_name: "Manchester City", probability: 0.42 }
+                      - { team_id: 4, team_name: "Liverpool",       probability: 0.31 }
+                      - { team_id: 1, team_name: "Chelsea",         probability: 0.22 }
+                      - { team_id: 2, team_name: "Arsenal",         probability: 0.05 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/seasons/{id}/snapshot:
+    get:
+      tags: [Snapshot]
+      summary: All UI panel data in one round trip
+      operationId: getSnapshot
+      description: |
+        Returns season metadata, the standings table, the matches for
+        one week, and the forecast in a single response. The SPA uses
+        this instead of firing four sequential requests per refresh.
+
+        `week` defaults to the next unfinished week. Standings are
+        computed as of `min(week, lastPlayed)`, so navigating to past
+        weeks shows the table as it was at that point rather than the
+        current cumulative state. Past week responses carry a short
+        `Cache-Control` so navigation feels instant.
+      parameters:
+        - $ref: '#/components/parameters/SeasonID'
+        - $ref: '#/components/parameters/WeekQuery'
+      responses:
+        '200':
+          description: ok
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/XRequestId' }
+            Cache-Control:
+              description: |
+                `public, max-age=60` for a past week,
+                `no-store` for the current or upcoming week.
+              schema: { type: string, example: "public, max-age=60" }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Snapshot' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }

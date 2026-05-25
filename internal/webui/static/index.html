@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Mini Premier League Simulator</title>
+  <link rel="preload" as="style"  href="/pico.min.css?v={{.V}}">
+  <link rel="preload" as="style"  href="/styles.css?v={{.V}}">
+  <link rel="preload" as="script" href="/app.js?v={{.V}}">
+  <link rel="stylesheet" href="/pico.min.css?v={{.V}}">
+  <link rel="stylesheet" href="/styles.css?v={{.V}}">
+</head>
+<body>
+<main class="container">
+
+  <header>
+    <hgroup>
+      <h2>Mini Premier League</h2>
+      <p id="subtitle">Loading...</p>
+    </hgroup>
+
+    <div id="controls" role="group">
+      <button id="btn-prev-week" class="secondary" aria-label="Previous week">&lsaquo;</button>
+      <span id="week-label">Loading...</span>
+      <button id="btn-next-week" class="secondary" aria-label="Next week">&rsaquo;</button>
+      <button id="btn-play-week">Play Next Week</button>
+      <button id="btn-play-all">Play All Weeks</button>
+      <button id="btn-reset" class="contrast">Reset</button>
+      <a class="docs-link" href="/docs" target="_blank" rel="noopener">API docs &rarr;</a>
+    </div>
+  </header>
+
+  <section id="grid">
+
+    <article id="panel-table">
+      <header><strong>League Table</strong></header>
+      <table id="tbl-standings">
+        <thead>
+          <tr>
+            <th>#</th><th>Team</th>
+            <th>P</th><th>W</th><th>D</th><th>L</th>
+            <th>GF</th><th>GA</th><th>GD</th><th>Pts</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </article>
+
+    <article id="panel-matches">
+      <header><strong>Match Results <span id="matches-week-label">&mdash; Week 0</span></strong></header>
+      <div id="matches-list"></div>
+    </article>
+
+    <article id="panel-forecast">
+      <header><strong>Championship Predictions <span id="forecast-week-label">&mdash; Week 0</span></strong></header>
+      <div id="bars"></div>
+    </article>
+
+  </section>
+
+  <p id="status" aria-live="polite"></p>
+
+</main>
+
+<script src="/app.js?v={{.V}}" type="module"></script>
+</body>
+</html>

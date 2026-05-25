@@ -1,0 +1,121 @@
+/* Layout tweaks on top of Pico's defaults. */
+
+#grid {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr 1fr;
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+@media (max-width: 900px) {
+  #grid { grid-template-columns: 1fr; }
+}
+
+#controls {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 0.5rem;
+}
+#controls button { margin: 0; padding: 0.4rem 0.8rem; font-size: 0.9rem; }
+#controls button[disabled] { opacity: 0.5; cursor: not-allowed; }
+#week-label { min-width: 6rem; text-align: center; }
+
+.docs-link { margin-left: auto; font-size: 0.85rem; }
+
+.empty-note { color: var(--pico-muted-color, #777); }
+
+/* ---- League Table ---- */
+
+#tbl-standings { font-size: 0.9rem; margin-bottom: 0; }
+#tbl-standings th,
+#tbl-standings td { padding: 0.3rem 0.4rem; text-align: center; }
+#tbl-standings td:nth-child(2) { text-align: left; }
+
+/* ---- Match Rows (horizontal, flexbox) ---- */
+
+#matches-list { display: flex; flex-direction: column; gap: 0.4rem; }
+
+.match-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.2rem 0;
+}
+
+.match-row .team {
+  flex: 1 1 0;
+  min-width: 0;
+  font-size: 0.9rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.match-row .team-home { text-align: right; }
+.match-row .team-away { text-align: left; }
+
+.match-row .score {
+  /* Pico defaults inputs to display:block — pin to inline-flex so the score
+     line stays horizontal. */
+  display: inline-block;
+  width: 2.2rem;
+  padding: 0.15rem 0.2rem;
+  text-align: center;
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.match-row .sep { color: var(--pico-muted-color, #888); }
+
+.match-row .save-btn {
+  padding: 0.15rem 0.5rem;
+  font-size: 0.8rem;
+  margin: 0;
+  flex: 0 0 auto;
+}
+
+.match-row.unplayed .score-cell { color: var(--pico-muted-color, #888); font-style: italic; }
+
+/* ---- Forecast Bars ---- */
+
+#bars .bar {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 0.4rem 0;
+}
+#bars .bar-name { font-weight: 500; }
+#bars .bar-pct  { font-variant-numeric: tabular-nums; min-width: 3.5rem; text-align: right; }
+#bars .bar-track {
+  grid-column: 1 / -1;
+  height: 0.5rem;
+  background: var(--pico-muted-border-color, #ccc);
+  border-radius: 4px;
+  overflow: hidden;
+}
+#bars .bar-fill {
+  height: 100%;
+  background: var(--pico-primary, #1095c1);
+  border-radius: 4px;
+  transition: width 200ms ease;
+}
+
+#status { color: var(--pico-muted-color, #777); font-size: 0.85rem; }
+#status.error { color: var(--pico-del-color, #c62828); }
+#status.busy::after {
+  content: "";
+  display: inline-block;
+  width: 0.5rem; height: 0.5rem;
+  margin-left: 0.4rem;
+  border-radius: 50%;
+  background: currentColor;
+  animation: pulse 1s ease-in-out infinite;
+  vertical-align: middle;
+}
+@keyframes pulse {
+  0%, 100% { opacity: 0.3; transform: scale(0.8); }
+  50%      { opacity: 1;   transform: scale(1.2); }
+}
+

@@ -1,0 +1,6 @@
+/* Local overrides for the Swagger UI page. Kept in its own file so the
+   docs page can be served under a strict CSP without `style-src
+   'unsafe-inline'`. */
+
+body { margin: 0; background: #fafafa; }
+.topbar { display: none; }
