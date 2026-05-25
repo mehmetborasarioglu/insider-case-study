@@ -1,0 +1,270 @@
+{
+  "info": {
+    "name": "Insider League Simulator",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "_postman_id": "insider-league-simulator-v1",
+    "description": "Backend API for the Mini Premier League simulator.\n\n## Setup\n\n1. Set the `baseUrl` collection variable. Defaults to `http://localhost:8080`; point it at the deployed instance to hit the live demo.\n2. Set `seasonId`. The server seeds a single league named \"Mini Premier League\" at startup. Run **Seasons > List seasons**, copy its `id`, and put it in the `seasonId` variable. (Fresh local DB: usually `1`.)\n3. To exercise **Edit match**, run **Seasons > List matches** for a played week and copy a match `id` into `matchId`.\n\n## Suggested walkthrough\n\nList seasons -> Snapshot (pre-season, week 0) -> Play next week -> Snapshot -> Edit match -> Snapshot (watch the table and forecast move) -> Play all weeks -> Reset.\n\nThere is no create-season endpoint: the demo runs the one seeded league.\n\nAll responses carry an `X-Request-Id` header. Errors use `{ \"error\", \"code\", \"field\" }` with 400 (invalid input), 404 (not found), or 409 (conflict)."
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080", "type": "string" },
+    { "key": "seasonId", "value": "1", "type": "string" },
+    { "key": "matchId", "value": "1", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "item": [
+        {
+          "name": "Health check",
+          "request": {
+            "method": "GET",
+            "description": "Liveness probe. Returns {\"ok\":true}. Named /health rather than /healthz, which Google Front End intercepts on Cloud Run.",
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["health"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Teams",
+      "item": [
+        {
+          "name": "List teams",
+          "request": {
+            "method": "GET",
+            "description": "Every team with its 1..100 strength rating.",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/teams",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "teams"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Seasons",
+      "item": [
+        {
+          "name": "List seasons",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "const mini = pm.response.json().find(s => s.name === 'Mini Premier League');",
+                  "if (mini) { pm.collectionVariables.set('seasonId', String(mini.id)); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "description": "Every season, newest first. This test script auto-sets the seasonId variable to the Mini Premier League's id, so running this first wires up the rest of the collection. current_week is omitted here to keep it a single query; fetch Get season for live status.",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/seasons",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "seasons"]
+            }
+          }
+        },
+        {
+          "name": "Get season",
+          "request": {
+            "method": "GET",
+            "description": "Season metadata plus current_week (the next week to play, or total_weeks+1 when finished).",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/seasons/{{seasonId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "seasons", "{{seasonId}}"]
+            }
+          }
+        },
+        {
+          "name": "Get table",
+          "request": {
+            "method": "GET",
+            "description": "Current standings, sorted by points, goal difference, goals for, then head-to-head among level teams.",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/seasons/{{seasonId}}/table",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "seasons", "{{seasonId}}", "table"]
+            }
+          }
+        },
+        {
+          "name": "List matches (all)",
+          "request": {
+            "method": "GET",
+            "description": "Every fixture for the season, played or not.",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/seasons/{{seasonId}}/matches",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "seasons", "{{seasonId}}", "matches"]
+            }
+          }
+        },
+        {
+          "name": "List matches (by week)",
+          "request": {
+            "method": "GET",
+            "description": "Fixtures for a single week. Copy a played match's id into the matchId variable to use Edit match.",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/seasons/{{seasonId}}/matches?week=1",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "seasons", "{{seasonId}}", "matches"],
+              "query": [{ "key": "week", "value": "1", "description": "1-indexed matchweek" }]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Simulation",
+      "item": [
+        {
+          "name": "Play next week",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('returns the week and its matches', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b).to.have.property('week');",
+                  "  pm.expect(b).to.have.property('matches');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "description": "Simulate the next unplayed week and persist a forecast snapshot for it. Returns 409 season_complete once every week is played.",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/seasons/{{seasonId}}/play-week",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "seasons", "{{seasonId}}", "play-week"]
+            }
+          }
+        },
+        {
+          "name": "Play all weeks",
+          "request": {
+            "method": "POST",
+            "description": "Play every remaining week in one call, snapshotting each.",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/seasons/{{seasonId}}/play-all",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "seasons", "{{seasonId}}", "play-all"]
+            }
+          }
+        },
+        {
+          "name": "Edit match",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"home_goals\": 3,\n  \"away_goals\": 2\n}"
+            },
+            "description": "Overwrite the score of a played match (goals 0..99). Returns 204 and rewrites the forecast snapshots from that week forward, so standings and predictions stay consistent. 409 match_not_played if the match hasn't been played yet.",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/seasons/{{seasonId}}/matches/{{matchId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "seasons", "{{seasonId}}", "matches", "{{matchId}}"]
+            }
+          }
+        },
+        {
+          "name": "Reset season",
+          "request": {
+            "method": "POST",
+            "description": "Clear all results and snapshots. Fixtures stay, so the season can be replayed without recreating it. Returns 204.",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/seasons/{{seasonId}}/reset",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "seasons", "{{seasonId}}", "reset"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Forecast & snapshots",
+      "item": [
+        {
+          "name": "Snapshot (pre-season, week 0)",
+          "request": {
+            "method": "GET",
+            "description": "Week 0 is the pre-season view: empty table, no results, the pre-season title odds.",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/seasons/{{seasonId}}/snapshot?week=0",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "seasons", "{{seasonId}}", "snapshot"],
+              "query": [{ "key": "week", "value": "0" }]
+            }
+          }
+        },
+        {
+          "name": "Snapshot (current)",
+          "request": {
+            "method": "GET",
+            "description": "Everything the UI needs in one call: season meta, table, the chosen week's matches, and the forecast. No week query means the latest played week.",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/seasons/{{seasonId}}/snapshot",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "seasons", "{{seasonId}}", "snapshot"]
+            }
+          }
+        },
+        {
+          "name": "Snapshot (week 4)",
+          "request": {
+            "method": "GET",
+            "description": "Historical snapshot: table and forecast as they stood at the end of week 4.",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/seasons/{{seasonId}}/snapshot?week=4",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "seasons", "{{seasonId}}", "snapshot"],
+              "query": [{ "key": "week", "value": "4" }]
+            }
+          }
+        },
+        {
+          "name": "Live forecast",
+          "request": {
+            "method": "GET",
+            "description": "Championship probabilities computed against the current world state. Probabilities sum to 1.",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/seasons/{{seasonId}}/forecast",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "seasons", "{{seasonId}}", "forecast"]
+            }
+          }
+        },
+        {
+          "name": "Forecast snapshot (week 4)",
+          "request": {
+            "method": "GET",
+            "description": "The stored forecast captured when week 4 was played. 404 if that week hasn't been played.",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/seasons/{{seasonId}}/forecast?week=4",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "seasons", "{{seasonId}}", "forecast"],
+              "query": [{ "key": "week", "value": "4" }]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
