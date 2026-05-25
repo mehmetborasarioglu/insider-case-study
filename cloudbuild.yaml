@@ -1,0 +1,14 @@
+# Cloud Build config used by deploy/cloudrun/deploy.sh.
+# Builds the image from deploy/Dockerfile and pushes to Artifact Registry.
+# The image tag is passed in via the _IMAGE substitution.
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - -t
+      - ${_IMAGE}
+      - -f
+      - deploy/Dockerfile
+      - .
+images:
+  - ${_IMAGE}
